@@ -100,7 +100,7 @@ ul, ol, dl, dd { margin: 0; padding: 0; list-style: none; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
 .chip { min-height: 44px; padding: var(--space-xs) var(--space-md); border: 1px solid var(--color-rule); border-radius: var(--radius-pill); background: transparent; color: var(--color-ink-2); font-size: var(--text-sm); font-weight: 500; cursor: pointer; touch-action: manipulation; transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out); }
 .chip:hover { background: var(--color-paper-3); color: var(--color-ink); } .chip[aria-pressed="true"] { background: var(--color-ink); color: var(--color-paper); border-color: var(--color-ink); }
-main > .chips { margin-top: var(--space-md); }
+main > .chips { margin-top: var(--space-md); } main > .chips + h1 { margin-top: var(--space-lg); }
 .sw { display: flex; align-items: center; gap: var(--space-xs); min-height: 44px; cursor: pointer; font-size: var(--text-sm); font-weight: 500; } .sw input { width: 20px; height: 20px; accent-color: var(--color-accent); margin: 0; }
 .back { display: inline-flex; align-items: center; min-height: 44px; color: var(--color-ink-2); text-decoration-color: var(--color-accent); font-size: var(--text-sm); }
 .bar-t { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-md) var(--space-xl); }
@@ -5312,7 +5312,12 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
     tiempo: { u: "% de derrotas por tiempo", f: (G) => 100 * G.filter((g) => g.res === "loss" && g.term === "time").length / G.length, how: "Reparte tu reloj: juega rápido las jugadas de apertura que conoces y guarda tiempo para los momentos críticos. En rápidas, no bajes de 2 minutos antes de la jugada 30." }
   };
   function plan() {
-    const G = D.G, rec = G.slice(-20), base = G.length >= 40 ? G.slice(0, -20) : G, lost = {};
+    const G = filt();
+    if (!G.length) {
+      V().innerHTML = `<h1>Tu plan de entrenamiento</h1>${tcs()}<p class="empty">No hay partidas de este ritmo.</p>`;
+      return onTc(plan);
+    }
+    const rec = G.slice(-20), base = G.length >= 40 ? G.slice(0, -20) : G, lost = {};
     G.filter((g) => g.res === "loss" && g.d < 0).forEach((g) => {
       lost[g.cause] = (lost[g.cause] || 0) - g.d;
     });
@@ -5321,10 +5326,11 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
       const b2 = L.f(base), r = L.f(rec), t = b2 * 0.6;
       return { k, L, b: b2, r, t, cost: lost[k] || 0, done: r <= t && b2 > 0 };
     }).filter((s) => s.b > 0).sort((a, b2) => b2.cost - a.cost), cur = S.find((s) => !s.done);
-    V().innerHTML = `<h1>Tu plan de entrenamiento</h1><p class="lead">Empieza por la fuga que más rating te cuesta. Un paso se cumple cuando en tus últimas 20 partidas ese error baja al menos un 40%.</p><ol class="plan">${S.map((s) => {
+    V().innerHTML = `<h1>Tu plan de entrenamiento</h1>${tcs()}<p class="lead">Empieza por la fuga que más rating te cuesta. Un paso se cumple cuando en tus últimas 20 partidas ese error baja al menos un 40%.</p><ol class="plan">${S.map((s) => {
       const mx = Math.max(s.b, s.r) * 1.15 || 1, now = s === cur;
       return `<li class="${s.done ? "ok" : now ? "now" : ""}"><h2>${esc(s.k === "perdida" ? "Oportunidades perdidas" : CAUSE[s.k][0])}<span class="tag">${s.done ? "Cumplido" : now ? "Ahora" : "Después"}</span></h2><p class="mute">Te costó cerca de ${s.cost} puntos. Se mide en ${esc(s.L.u)}.</p><div class="meter" aria-hidden="true"><i style="transform:scaleX(${s.r / mx})"></i><b style="left:${100 * s.t / mx}%"></b></div><p>Últimas 20: <strong class="num">${fmt(s.r)}</strong>, antes ${fmt(s.b)}, meta ${fmt(s.t)} o menos.</p>${now || s.done ? `<p>${esc(s.L.how)}</p>` : ""}${now ? `<p class="acts">${s.L.go ? `<a class="btn btn--primary" href="#${s.L.go}">Practicar partidas ganadas</a>` : ""}${s.L.t ? btn("Puzzles de estos errores", `data-th="${s.L.t}"`, s.L.go ? "secondary" : "primary") : ""}${s.k === "apertura" ? '<a class="btn btn--secondary" href="#aperturas">Ir a mis aperturas</a>' : ""}</p>` : ""}</li>`;
     }).join("")}</ol>`;
+    onTc(plan);
     V().onclick = (e) => {
       const b2 = e.target.closest("[data-th]");
       if (b2) {
