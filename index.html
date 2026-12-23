@@ -4521,7 +4521,7 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
     const out = [];
     for (const u of months2) {
       const j = await getJson(u.replace(/^http:/, "https:"));
-      for (const g of j?.games || []) if (g.rules === "chess" && g.pgn && g.end_time > sinceTs - 86400) out.push(g);
+      for (const g of j?.games || []) if (g.time_class === "rapid" && g.rules === "chess" && g.pgn && g.end_time > sinceTs - 86400) out.push(g);
     }
     return out.map(fromApi).filter((g) => g && !known.has(g.id)).sort((x, y) => x.ts - y.ts);
   }
@@ -4573,7 +4573,7 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
   }
   function fromPgn(text, known) {
     const parts = text.replace(/\r/g, "").split(/\n(?=\[Event )/).filter((s) => /\d+\.\s*\S/.test(s)), out = [];
-    let foreign = 0;
+    let foreign = 0, others = 0;
     for (const p of parts) {
       const h = (k) => p.match(new RegExp(`\\[${k} "([^"]*)"`))?.[1] || "", me = USER.toLowerCase();
       const color = h("White").toLowerCase() === me ? "w" : h("Black").toLowerCase() === me ? "b" : null;
@@ -4583,7 +4583,11 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
       }
       const R = h("Result"), res = R === "1/2-1/2" ? "draw" : R === "1-0" === (color === "w") ? "win" : "loss";
       const T2 = h("Termination").toLowerCase(), term = res === "win" ? "win" : /checkmate/.test(T2) ? "mate" : /time/.test(T2) ? "time" : /resign/.test(T2) ? "resign" : /abandon/.test(T2) ? "abandoned" : "otro";
-      const base = parseInt(h("TimeControl")) || 600, tc2 = h("TimeControl").includes("/") ? "daily" : base < 180 ? "bullet" : base < 600 ? "blitz" : "rapid";
+      const T0 = h("TimeControl"), [base, inc] = T0.split("+").map(Number), tc2 = "rapid";
+      if (T0.includes("/") || (base || 600) + 40 * (inc || 0) < 600) {
+        others++;
+        continue;
+      }
       const dt = (h("EndDate") || h("UTCDate") || h("Date")).replace(/\./g, "-"), tm = h("EndTime").match(/\d+:\d+:\d+/)?.[0] || h("UTCTime") || "12:00:00";
       const ts = Math.floor(Date.parse(`${dt}T${tm.padStart(8, "0")}Z`) / 1e3) || Math.floor(Date.now() / 1e3);
       const url = h("Link"), id = url.match(/(\d+)\/?$/)?.[1] || "pgn-" + ts + "-" + p.length;
@@ -4592,7 +4596,7 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
       const g = build({ id, url, ts, tc: tc2, color, opp: h(color === "w" ? "Black" : "White"), oppR: n(color === "w" ? "BlackElo" : "WhiteElo"), myR: n(color === "w" ? "WhiteElo" : "BlackElo"), res, term, eco: ecoName(h("ECOUrl")) || h("Opening"), pgn: p });
       if (g) out.push(g);
     }
-    return { games: out.sort((a, b2) => a.ts - b2.ts), foreign };
+    return { games: out.sort((a, b2) => a.ts - b2.ts), foreign, others };
   }
   function gain(fen, pv, n = 3) {
     let f = fen, tot = 0, first = null;
@@ -5309,6 +5313,11 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
       const l = pickLine();
       d = { p: rankMine().slice(0, 5).map((p) => p.id), r: [], line: l ? l.l.id : null, ld: 0 };
     }
+    const has = new Set(D.P.map((p) => p.id));
+    if (d.p.some((id, i) => i >= d.r.length && !has.has(id))) {
+      const extra = rankMine().map((p) => p.id).filter((id) => !d.p.includes(id));
+      d = { ...d, p: d.p.map((id, i) => i >= d.r.length && !has.has(id) ? extra.shift() || id : id) };
+    }
     return [k, d];
   }
   function hoy() {
@@ -5370,7 +5379,7 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
     pz.theme = t;
   };
   function puzzles() {
-    const ok = Object.values(store.cache.puz).filter((s) => s.ok).length, lr = (store.get("meta", "rating") || {}).r || 600, l = rankMine(pz.theme);
+    const ok = D.P.filter((p) => store.get("puz", p.id)?.ok).length, lr = (store.get("meta", "rating") || {}).r || 600, l = rankMine(pz.theme);
     V().innerHTML = `<div class="bar-t"><h1>Puzzles</h1>${chips("src", [["mine", `De tus partidas (${D.P.length})`], ["lichess", `De Lichess (${D.LICHESS.length})`]], pz.src, "Origen")}</div>
   ${pz.src === "mine" ? chips("th", Object.entries(THEMES), pz.theme, "Tema") : ""}${pz.src === "lichess" || l.length ? play() : `<p class="empty">No tienes puzzles de este tipo. Elige otro tema.</p>`}
   <p class="mute foot">${pz.src === "mine" ? `Resueltos: ${ok} de ${D.P.length}.` : `Tu nivel en Lichess: ${lr}. Sube y baja según lo que aciertes.`}</p>`;
@@ -5729,7 +5738,7 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
   }
   var roll = (a, k = 10) => a.map((_, i) => avg(a.slice(Math.max(0, i - k + 1), i + 1)));
   function progreso() {
-    const G = filt(), A = G.filter((g) => g.acc), pzs = Object.values(store.cache.puz), lz = Object.values(store.cache.lpz), meta = store.get("meta", "rating"), L = lines(), w = Object.values(store.cache.win);
+    const G = filt(), A = G.filter((g) => g.acc), pzs = D.P.map((p) => store.get("puz", p.id)).filter(Boolean), lz = Object.values(store.cache.lpz), meta = store.get("meta", "rating"), L = lines(), w = Object.values(store.cache.win);
     const row = (t, v, s) => `<div><dt>${t}</dt><dd><span class="figure">${v}</span><span class="mute">${s}</span></dd></div>`;
     V().innerHTML = `<h1>Tu evolución</h1>${tcs()}<h2>Rating</h2>${lineChart("c1", G.map((g) => [day(g.date), g.myR]), { label: "Rating por partida" })}<div class="two"><div><h2>Precisión</h2><p class="mute">Media de 10 partidas</p>${lineChart("c2", roll(A.map((g) => g.acc)).map((v, i) => [day(A[i].date), v]), { y: (v) => Math.round(v) + "%", h: 190, label: "Precisión" })}</div><div><h2>Errores graves</h2><p class="mute">Media de 10 partidas</p>${lineChart("c3", roll(G.map((g) => myBl(g))).map((v, i) => [day(G[i].date), v]), { y: (v) => fmt(v), h: 190, color: "var(--color-error)", label: "Errores graves por partida" })}</div></div>
   <h2>Entrenamiento</h2><dl class="stats">${row("Puzzles tuyos", pzs.filter((s) => s.ok).length, `Resueltos de ${D.P.length}`)}${row("Nivel en Lichess", meta ? meta.r : "Sin jugar", `${lz.length} jugados, ${lz.filter((s) => s.ok).length} resueltos`)}${row("Partidas convertidas", w.filter((s) => s.ok).length, `De ${spots().length}`)}${row("Líneas aprendidas", L.filter((x) => x.s?.box >= 3).length, `De ${L.length}, ${L.filter((x) => x.s).length} empezadas`)}</dl>
@@ -5807,7 +5816,7 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
     const by = new Map(D2.base.map((g) => [g.id, g]));
     Object.values(store.cache.games).forEach((g) => by.set(g.id, g));
     const seen = {};
-    D2.G = [...by.values()].sort((a, b2) => a.ts - b2.ts);
+    D2.G = [...by.values()].filter((g) => g.tc === "rapid").sort((a, b2) => a.ts - b2.ts);
     D2.G.forEach((g) => {
       if (!g.moves[0].k) quick(g);
       if (g.d == null && seen[g.tc] != null && g.myR) g.d = g.myR - seen[g.tc];
@@ -5815,7 +5824,7 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
     });
     const p = new Map(D2.baseP.map((x) => [x.id, x]));
     Object.values(store.cache.newpuz).flatMap((x) => x.l || []).forEach((x) => p.set(x.id, x));
-    D2.P = [...p.values()];
+    D2.P = [...p.values()].filter((x) => x.tc === "rapid");
   };
   var dlg = $("#upd");
   var body = $("#upd-b");
@@ -5849,13 +5858,13 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
     if (!dlg.open) dlg.showModal();
     if (job) return;
     if (boxed) return paint(`<h2>Trae tus partidas en dos pasos</h2><p>Dentro de Claude la página no puede conectarse sola a chess.com.</p>${PGN()}`);
-    paint(`<h2>Buscando partidas nuevas</h2><p class="mute">Desde el ${day(last().date)}, en el perfil ${USER}.</p>`);
+    paint(`<h2>Buscando partidas rápidas nuevas</h2><p class="mute">Desde el ${day(last().date)}, en el perfil ${USER}.</p>`);
     const j = job = { stop: false };
     try {
       const l = await fetchNew(last().ts, new Set(D2.G.map((g) => g.id)));
       if (j.stop) return;
       job = null;
-      if (!l.length) return paint(`<h2>Ya estás al día</h2><p>No hay partidas nuevas desde el ${day(last().date)}. Las recién jugadas pueden tardar en aparecer.</p><p class="acts">${b("Cerrar", "close", "primary")}</p>`);
+      if (!l.length) return paint(`<h2>Ya estás al día</h2><p>No hay partidas rápidas nuevas desde el ${day(last().date)}. Las recién jugadas pueden tardar en aparecer.</p><p class="acts">${b("Cerrar", "close", "primary")}</p>`);
       analyse2(l);
     } catch (e) {
       if (job === j) job = null;
@@ -5864,14 +5873,14 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
     }
   }
   function pasted(t) {
-    const { games, foreign } = fromPgn(t, new Set(D2.G.map((g) => g.id))), m = $("#pgm");
+    const { games, foreign, others } = fromPgn(t, new Set(D2.G.map((g) => g.id))), m = $("#pgm");
     if (games.length) return analyse2(games);
-    if (m) m.textContent = foreign ? `Esas partidas no son del usuario ${USER}.` : /\[Event /.test(t) ? "Esas partidas ya están en tu lista." : "Eso no parece un PGN. Cópialo completo, con las líneas entre corchetes.";
+    if (m) m.textContent = others ? "Ahí solo hay partidas nuevas que no son rápidas, así que no se cargan." : foreign ? `Esas partidas no son del usuario ${USER}.` : /\[Event /.test(t) ? "Esas partidas ya están en tu lista." : "Eso no parece un PGN. Cópialo completo, con las líneas entre corchetes.";
   }
   async function analyse2(list) {
     const j = job = { stop: false };
     let done = 0, np = 0;
-    paint(`<h2>${plural(list.length, "partida nueva", "partidas nuevas")}</h2><p id="ut" role="status">Analizando con Stockfish…</p><div class="pbar" role="progressbar" aria-label="Avance del análisis" aria-valuemin="0" aria-valuemax="100"><i id="ub"></i></div><p class="mute">Deja esta pestaña abierta. Cada partida se guarda al terminar.</p><p class="acts">${b("Parar aquí", "stop")}</p>`);
+    paint(`<h2>${plural(list.length, "partida rápida nueva", "partidas rápidas nuevas")}</h2><p id="ut" role="status">Analizando con Stockfish…</p><div class="pbar" role="progressbar" aria-label="Avance del análisis" aria-valuemin="0" aria-valuemax="100"><i id="ub"></i></div><p class="mute">Deja esta pestaña abierta. Cada partida se guarda al terminar.</p><p class="acts">${b("Parar aquí", "stop")}</p>`);
     try {
       for (const g of list) {
         $("#ut").textContent = `Partida ${done + 1} de ${list.length}, contra ${g.opp}`;
@@ -6010,7 +6019,7 @@ summary { min-height: 44px; display: list-item; align-content: center; cursor: p
     if (polishing) return;
     polishing = true;
     try {
-      for (const g of Object.values(store.cache.games).filter((g2) => g2.kv !== 2).sort((x, y) => y.ts - x.ts)) {
+      for (const g of Object.values(store.cache.games).filter((g2) => g2.kv !== 2 && g2.tc === "rapid").sort((x, y) => y.ts - x.ts)) {
         const wait = () => job || document.visibilityState !== "visible";
         while (wait()) await new Promise((r) => setTimeout(r, 3e3));
         const c = structuredClone(g);
